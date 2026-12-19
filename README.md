@@ -5,7 +5,7 @@
 
 ## Objectif
 
-Automatiser la chaîne **GitHub → Jenkins → Maven → Docker** : à chaque `git push`, GitHub prévient Jenkins par un webhook (exposé sur Internet avec ngrok). Jenkins récupère le code, construit le projet Spring Boot, crée l'image Docker et relance le conteneur.
+Automatiser la chaîne **GitHub → Jenkins → Maven → Docker** : à chaque `git push`, GitHub prévient Jenkins par un webhook (exposé sur Internet avec ngrok). Jenkins récupère alors le code, construit le projet Spring Boot, crée l'image Docker et relance le conteneur.
 
 ```
 git push ──► GitHub ──webhook──► ngrok ──► Jenkins (localhost:8080)
@@ -19,8 +19,8 @@ git push ──► GitHub ──webhook──► ngrok ──► Jenkins (localh
 |---|---|
 | `POV-JAVA/` | Projet Spring Boot de base (https://github.com/lachgar/jenkins.git), application sur le port 8282 |
 | `POV-JAVA/Dockerfile` | Image `eclipse-temurin:17-jre` qui lance le jar |
-| `Jenkinsfile` | Pipeline pour Jenkins sous Windows (commandes `bat`) |
-| `Jenkinsfile.linux` | Même pipeline pour Jenkins dans un conteneur (commandes `sh`) |
+| `Jenkinsfile` | Pipeline pour Jenkins installé sous Windows (commandes `bat`) |
+| `Jenkinsfile.linux` | Même pipeline pour Jenkins dans un conteneur Docker (commandes `sh`) |
 
 ## Le pipeline
 
@@ -29,64 +29,47 @@ git push ──► GitHub ──webhook──► ngrok ──► Jenkins (localh
 | Git Clone | `checkout` de `https://github.com/Hiba-hamrani/TP30_Jenkins.git` (branche `main`) | Récupère le code |
 | Build | `mvn clean install` dans `POV-JAVA` | Compile, lance les tests, produit le jar |
 | Create Docker Image | `docker build -t lachgar/pos .` | Construit l'image |
-| Run | `docker rm -f test-pos` puis `docker run --name test-pos -d -p 8585:8282 lachgar/pos` | Remplace l'ancien conteneur |
+| Run | `docker rm -f test-pos` puis `docker run --name test-pos -d -p 8585:8282 lachgar/pos` | Remplace l'ancien conteneur par le nouveau |
 
 Ajouts par rapport à l'énoncé :
-- suppression de l'ancien conteneur `test-pos` avant `docker run`, sinon le 2ᵉ build échoue (nom déjà utilisé) ;
-- `buildDiscarder` : seuls les 10 derniers builds sont gardés ;
-- `deleteDir()` après chaque build : le workspace est nettoyé.
+- l'ancien conteneur `test-pos` est supprimé avant `docker run` : sans cela, le 2ᵉ build échoue parce que le nom est déjà utilisé ;
+- `buildDiscarder` ne garde que les 10 derniers builds ;
+- `deleteDir()` nettoie le workspace après chaque build.
 
-## 1. Installation et configuration de Jenkins
+## Mise en œuvre
 
-Jenkins sur http://localhost:8080, plugins recommandés installés.
+### 1. Jenkins et Maven
 
-![Jenkins prêt](screenshots/01-jenkins-accueil.png)
+- Jenkins sur http://localhost:8080, avec les plugins recommandés.
+- **Manage Jenkins → Tools → Maven installations** : nom `maven` (le nom utilisé dans `tools { maven 'maven' }`), installation automatique, version 3.9.6.
 
-Maven : **Manage Jenkins → Tools → Maven installations**, nom `maven`, installation automatique, version 3.9.6.
+### 2. Création du pipeline
 
-![Configuration de Maven](screenshots/02-maven-tool.png)
+- **New Item → `my project` → Pipeline**.
+- Cocher **GitHub project** avec l'URL `https://github.com/Hiba-hamrani/TP30_Jenkins`.
+- Build Triggers : cocher **GitHub hook trigger for GITScm polling**.
+- Pipeline : coller le contenu de `Jenkinsfile`, ou choisir **Pipeline script from SCM** avec ce dépôt et le chemin `Jenkinsfile`.
 
-## 2. Création du pipeline
+### 3. Premier build
 
-**New Item → `my project` → Pipeline**, avec « GitHub project » (URL du dépôt) et le déclencheur « GitHub hook trigger for GITScm polling ».
+**Build Now** : le Stage View affiche les 4 étapes (Git Clone, Build, Create Docker Image, Run). L'application est ensuite accessible sur http://localhost:8585/ et affiche « Hello from spring boot application :) ».
 
-![Configuration du pipeline](screenshots/03-pipeline-config.png)
-
-## 3. Premier build (Build Now)
-
-Les 4 étapes sont vertes dans le Stage View.
-
-![Stage View](screenshots/04-stage-view.png)
-
-L'application répond sur http://localhost:8585/ :
-
-![Application déployée](screenshots/05-app-8585.png)
-
-## 4. ngrok et webhook GitHub
+### 4. ngrok et webhook GitHub
 
 ```powershell
 ngrok config add-authtoken <AUTHTOKEN>
 ngrok http 8080
 ```
 
-![Tunnel ngrok](screenshots/06-ngrok.png)
+- GitHub → **Settings → Webhooks → Add webhook** : Payload URL `https://<url-ngrok>/github-webhook/`, Content type `application/json`, événement *push*.
+- Jenkins → **Manage Jenkins → System** : Jenkins URL = l'URL ngrok.
 
-Dans GitHub, **Settings → Webhooks** : Payload URL `https://<url-ngrok>/github-webhook/`, Content type `application/json`, événement *push*.
+> L'authtoken ngrok est un secret : il ne doit pas apparaître dans le dépôt. Avec le plan gratuit, l'URL ngrok change à chaque redémarrage, et il faut alors mettre à jour le webhook.
 
-![Webhook GitHub](screenshots/07-webhook.png)
+### 5. Déclenchement automatique
 
-> L'authtoken ngrok est un secret : il n'apparaît pas dans ce dépôt. Avec le plan gratuit, l'URL ngrok change à chaque redémarrage, et il faut alors mettre à jour le webhook.
-
-## 5. Test du déclenchement automatique
-
-Modification du message dans `HelloController.java` (`"Hello from New Test :)"`), puis commit et push. Le webhook est livré (statut 200) et Jenkins lance un build tout seul.
-
-![Livraison du webhook](screenshots/08-webhook-delivery.png)
-
-![Build déclenché par le push](screenshots/09-build-auto.png)
-
-![Nouveau message affiché](screenshots/10-app-nouveau-message.png)
+Pour tester, on modifie le message de `HelloController.java` (par exemple `"Hello from New Test :)"`), puis on fait un commit et un push. GitHub envoie le webhook, Jenkins lance un nouveau build sans action manuelle, et http://localhost:8585/ affiche le nouveau message.
 
 ## Conclusion
 
-Un simple `git push` suffit maintenant à reconstruire et redéployer l'application : Jenkins orchestre le build Maven et le déploiement Docker, et ngrok permet à GitHub de joindre un Jenkins qui tourne en local.
+Avec ce pipeline, un simple `git push` suffit à reconstruire et redéployer l'application : Jenkins orchestre le build Maven et le déploiement Docker, et ngrok permet à GitHub de joindre un Jenkins qui tourne en local.
