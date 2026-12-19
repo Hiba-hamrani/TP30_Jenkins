@@ -1,0 +1,54 @@
+// TP 30 - Pipeline CI/CD : GitHub -> Maven -> image Docker -> conteneur
+// Version Linux : Jenkins dans un conteneur Docker (commandes "sh").
+pipeline {
+    agent any
+
+    tools {
+        maven 'maven'   // nom donné dans Manage Jenkins > Tools > Maven installations
+    }
+
+    options {
+        buildDiscarder(logRotator(numToKeepStr: '10'))   // garder seulement les 10 derniers builds
+    }
+
+    stages {
+        stage('Git Clone') {
+            steps {
+                script {
+                    checkout([$class: 'GitSCM',
+                              branches: [[name: 'main']],
+                              userRemoteConfigs: [[url: 'https://github.com/Hiba-hamrani/TP30_Jenkins.git']]])
+                }
+            }
+        }
+        stage('Build') {
+            steps {
+                dir('POV-JAVA') {
+                    sh 'mvn clean install'
+                }
+            }
+        }
+        stage('Create Docker Image') {
+            steps {
+                dir('POV-JAVA') {
+                    sh 'docker build -t lachgar/pos .'
+                }
+            }
+        }
+        stage('Run') {
+            steps {
+                script {
+                    // supprime l'ancien conteneur s'il existe (sinon docker run échoue)
+                    sh 'docker rm -f test-pos || true'
+                    sh 'docker run --name test-pos -d -p 8585:8282 lachgar/pos'
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            deleteDir()   // nettoie le workspace après chaque build
+        }
+    }
+}
